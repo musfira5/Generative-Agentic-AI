@@ -214,8 +214,19 @@ except ImportError:
     pass
 
 # ---- Model config: change models in ONE place ----
-MODELS = ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"]
+# openai/gpt-oss-* are OpenAI's open-weight "ChatGPT-style" models hosted free on Groq.
+MODELS = [
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b",
+    "llama-3.1-8b-instant",
+    "llama-3.3-70b-versatile",
+]
 DEFAULT_MODEL = MODELS[0]
+
+
+def _extra(model: str) -> dict:
+    """gpt-oss models always reason; 'low' effort keeps replies fast and saves free-tier tokens."""
+    return {"reasoning_effort": "low"} if model.startswith("openai/gpt-oss") else {}
 
 
 def get_api_key():
@@ -276,6 +287,7 @@ def lookup_food(description: str, model: str = DEFAULT_MODEL):
             ],
             temperature=0.2,
             response_format={"type": "json_object"},
+            **_extra(model),
         )
         data = _parse_json(resp.choices[0].message.content)
         items = []
@@ -309,6 +321,7 @@ def coach_reply(history: list, context: str, model: str = DEFAULT_MODEL):
             model=model,
             messages=[{"role": "system", "content": system}] + history[-10:],
             temperature=0.6,
+            **_extra(model),
         )
         return resp.choices[0].message.content, None
     except Exception as e:
@@ -484,12 +497,12 @@ with tab_dash:
 
     g1, g2 = st.columns(2)
     with g1:
-        st.plotly_chart(bmi_gauge(bmi_val))
+        st.plotly_chart(bmi_gauge(bmi_val), key="dash_bmi")
         st.markdown(f"**BMI {bmi_val}: :{'green' if bmi_label == 'Normal' else 'orange'}[{bmi_label}]**  \n"
                     f"BMR: **{bmr_val:.0f}** kcal  •  TDEE: **{tdee_val:.0f}** kcal  •  Goal: **{p['goal']}**")
     with g2:
         if eaten > 0:
-            st.plotly_chart(macro_pie(protein, carbs, fat))
+            st.plotly_chart(macro_pie(protein, carbs, fat), key="dash_macro")
             st.caption(f"Protein {protein:.0f} g • Carbs {carbs:.0f} g • Fat {fat:.0f} g")
         else:
             st.info("Log some food to see today's macros.")
@@ -500,10 +513,10 @@ with tab_dash:
     daily = (week_df.groupby("date")["calories"].sum() if not week_df.empty
              else pd.Series(dtype=float)).reindex(days, fill_value=0).reset_index()
     daily.columns = ["date", "calories"]
-    w1.plotly_chart(weekly_bar(daily, target))
+    w1.plotly_chart(weekly_bar(daily, target), key="dash_weekly")
     wt = fetch_df("weight").sort_values("date")
     if len(wt) >= 1:
-        w2.plotly_chart(weight_line(wt))
+        w2.plotly_chart(weight_line(wt), key="dash_weight")
     else:
         w2.info("Log your weight in the Progress tab.")
     st.caption("BMI is a rough screening tool, not a diagnosis. Targets are estimates.")
@@ -613,7 +626,7 @@ with tab_prog:
             st.rerun()
     wdf = fetch_df("weight").sort_values("date")
     if not wdf.empty:
-        st.plotly_chart(weight_line(wdf))
+        st.plotly_chart(weight_line(wdf), key="prog_weight")
         if len(wdf) >= 2:
             change = wdf["weight_kg"].iloc[-1] - wdf["weight_kg"].iloc[0]
             st.metric("Total change", f"{change:+.1f} kg")
