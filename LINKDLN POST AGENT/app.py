@@ -1,498 +1,565 @@
-import json
 import os
-from datetime import datetime
+import re
+import urllib.parse
 from typing import Any
+from urllib.parse import quote
 
+import requests
 import streamlit as st
-from dotenv import load_dotenv
-from groq import APIStatusError, Groq
+from groq import Groq
 
-load_dotenv()
+# ---------------------------------------------------------------------------
+# App & API Constants
+# ---------------------------------------------------------------------------
+APP_TITLE = "LinkedIn Post Agent"
+GROQ_MODEL = "openai/gpt-oss-120b"
 
-LINKEDIN_CHAR_LIMIT = 3000
+LINKEDIN_AUTH_URL = "https://www.linkedin.com/oauth/v2/authorization"
+LINKEDIN_TOKEN_URL = "https://www.linkedin.com/oauth/v2/accessToken"
+LINKEDIN_USERINFO_URL = "https://api.linkedin.com/v2/userinfo"
+LINKEDIN_POSTS_URL = "https://api.linkedin.com/rest/posts"
+LINKEDIN_SCOPES = "openid profile w_member_social"
+LINKEDIN_API_VERSION = "202606"
 
-DEFAULT_MODELS: list[str] = [
-    "llama-3.3-70b-versatile",
-    "openai/gpt-oss-120b",
-    "meta-llama/llama-4-scout-17b-16e-instruct",
-    "qwen/qwen3-32b",
-]
+MAX_LINKEDIN_CHARS = 3000
+CHUNK_MAX_CHARS = 2950
 
-TONE_PRESETS: dict[str, str] = {
-    "Practical": (
-        "Direct, field-tested, and actionable. Focus on concrete steps, trade-offs, "
-        "and lessons someone can apply today."
-    ),
-    "Story-driven": (
-        "Grounded narrative arc: context, tension, turning point, and takeaway. "
-        "Keep it human and understated without melodrama."
-    ),
-    "Contrarian": (
-        "Challenge a common industry assumption with clear reasoning and boundaries. "
-        "Stay sharp and credible rather than combative."
-    ),
-    "Technical": (
-        "Precision-first engineering or domain depth. Explain mechanisms, constraints, "
-        "and failure modes clearly without unnecessary jargon."
-    ),
-}
+SYSTEM_PROMPT = """You are an elite LinkedIn SEO copywriter and inbound lead-generation strategist.
+Write high-performing, human, authoritative LinkedIn posts that earn saves, thoughtful comments, and qualified DMs.
 
-LENGTH_PRESETS: dict[str, tuple[int, str]] = {
-    "Short (~100 words)": (100, "Keep the post concise: roughly 80-120 words."),
-    "Medium (~200 words)": (200, "Aim for a balanced post: roughly 170-230 words."),
-    "Long (~300 words)": (300, "Develop a deeper post: roughly 270-340 words."),
-}
+Structure every post with:
+1. A strong 2-line keyword-rich hook (no clickbait fluff, clear outcome or tension).
+2. Scannable practical insights using short paragraphs and concise bullet points (- ) with real frameworks, metrics, or examples.
+3. A low-friction CTA inviting readers to comment a keyword or DM for a breakdown.
+4. 3 to 5 relevant, niche-specific hashtags at the bottom.
 
-HOOK_STRATEGIST_SYSTEM_PROMPT = """You are a LinkedIn Hook & Angle Strategist.
-Given raw notes or a topic, return strictly valid JSON with this schema:
-{
-  "hooks": [
-    {"style": "Contrarian", "hook": "..."},
-    {"style": "Story", "hook": "..."},
-    {"style": "Actionable", "hook": "..."}
-  ],
-  "recommended_index": 0
-}
-Rules:
-- Each hook must be 1-2 punchy lines designed to stop scrolling.
-- Never use clichés like "I'm thrilled to announce", "Excited to share", or "Agree?".
-- Never invent statistics, revenue numbers, or benchmarks not present in the notes.
-"""
-
-COPYWRITER_SYSTEM_PROMPT = """You are a LinkedIn Copywriter.
-Write a high-signal LinkedIn post grounded strictly in the user's raw notes and the chosen hook.
-Rules:
-- Start with the chosen hook (1-2 lines).
-- Use short, scannable paragraphs and clean line breaks.
-- Match the requested tone preset and target audience.
-- Respect the target length guidance.
-- Never invent metrics, percentages, or case-study results absent from the input.
-- Avoid corporate buzzwords, hype, and engagement bait ("Agree?", "Thoughts?").
-- Include a specific, natural call-to-action ONLY if requested; otherwise omit any CTA.
-- End with 3-5 targeted hashtags on their own final line.
-"""
-
-EDITOR_SYSTEM_PROMPT = """You are a ruthless LinkedIn Editor & Refiner.
-Review the draft post and return strictly valid JSON with this schema:
-{
-  "final_post": "...",
-  "critique_notes": [
-    "..."
-  ]
-}
-Rules:
-- Remove fluff, filler transitions, and clichés.
-- Tighten spacing and line breaks for mobile readability.
-- Preserve factual accuracy; do not introduce fabricated metrics.
-- Keep 3-5 targeted hashtags at the bottom.
-- Provide 2-5 concise, actionable critique notes explaining what changed.
-"""
+Formatting rules:
+- Keep paragraphs 1–2 sentences max.
+- Avoid corporate buzzwords, emojis on every line, and markdown code fences.
+- Write directly in plain text/markdown so the app's LinkedIn formatter can convert emphasis cleanly."""
 
 
-def resolve_api_key(sidebar_override: str) -> str:
-    if sidebar_override and sidebar_override.strip():
-        return sidebar_override.strip()
+# ---------------------------------------------------------------------------
+# Configuration & ASCII Guardrails
+# ---------------------------------------------------------------------------
+def _clean_ascii_secret(value: Any) -> str:
+    """Strip non-ASCII characters and whitespace to prevent httpx/requests header crashes."""
+    if value is None:
+        return ""
+    text = str(value)
+    return "".join(ch for ch in text if ord(ch) < 128).strip()
 
-    env_key = os.getenv("GROQ_API_KEY", "").strip()
-    if env_key:
-        return env_key
 
+def get_secret(key: str) -> str:
+    """Read configuration strictly from st.secrets with os.environ fallback."""
     try:
-        secret_key = str(st.secrets.get("GROQ_API_KEY", "")).strip()
-        if secret_key:
-            return secret_key
+        if key in st.secrets:
+            val = _clean_ascii_secret(st.secrets[key])
+            if val:
+                return val
     except Exception:
         pass
-
-    return ""
-
-
-def fetch_available_models(client: Groq) -> list[str]:
-    try:
-        response = client.models.list()
-        model_ids = sorted(
-            {
-                m.id
-                for m in getattr(response, "data", [])
-                if getattr(m, "id", None)
-            }
-        )
-        if not model_ids:
-            return DEFAULT_MODELS.copy()
-        ordered = [m for m in DEFAULT_MODELS if m in model_ids]
-        remainder = [m for m in model_ids if m not in ordered]
-        return ordered + remainder if ordered else model_ids
-    except Exception:
-        return DEFAULT_MODELS.copy()
+    return _clean_ascii_secret(os.environ.get(key, ""))
 
 
-def parse_json_object(raw_text: str) -> dict[str, Any]:
-    cleaned = raw_text.strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        cleaned = "\n".join(lines).strip()
-
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        cleaned = cleaned[start : end + 1]
-
-    return json.loads(cleaned)
-
-
-def call_groq_chat(
-    client: Groq,
-    model: str,
-    system_prompt: str,
-    user_prompt: str,
-    temperature: float = 0.6,
-    json_mode: bool = False,
-) -> str:
-    kwargs: dict[str, Any] = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "temperature": temperature,
+def load_config() -> dict[str, str]:
+    return {
+        "GROQ_API_KEY": get_secret("GROQ_API_KEY"),
+        "LINKEDIN_CLIENT_ID": get_secret("LINKEDIN_CLIENT_ID"),
+        "LINKEDIN_CLIENT_SECRET": get_secret("LINKEDIN_CLIENT_SECRET"),
+        "LINKEDIN_REDIRECT_URI": get_secret("LINKEDIN_REDIRECT_URI"),
     }
-    if json_mode:
-        kwargs["response_format"] = {"type": "json_object"}
-
-    try:
-        completion = client.chat.completions.create(**kwargs)
-    except APIStatusError:
-        if not json_mode:
-            raise
-        kwargs.pop("response_format", None)
-        completion = client.chat.completions.create(**kwargs)
-
-    content = completion.choices[0].message.content if completion.choices else ""
-    return (content or "").strip()
 
 
-def format_groq_error(exc: Exception) -> str:
-    if isinstance(exc, APIStatusError):
-        status = getattr(exc, "status_code", None)
-        if status == 429:
-            return (
-                "Groq rate limit reached (HTTP 429). Wait a moment, switch to another "
-                "free-tier model in the sidebar, or shorten your input notes."
-            )
-        if status in (400, 404):
-            return (
-                f"Model or request rejected by Groq (HTTP {status}). Check your selected "
-                "or custom model ID in the sidebar."
-            )
-        if status in (401, 403):
-            return "Authentication failed. Verify that your GROQ_API_KEY is valid."
-        return f"Groq API error (HTTP {status}): {exc.message}"
-    return f"Unexpected error while calling Groq: {exc}"
-
-
-def run_hook_strategist(client: Groq, model: str, notes: str, audience: str, tone: str) -> list[dict[str, str]]:
-    user_prompt = (
-        f"Target Audience: {audience}\n"
-        f"Tone Preset: {tone} — {TONE_PRESETS[tone]}\n"
-        f"Raw Topic / Notes:\n{notes}"
-    )
-    raw = call_groq_chat(
-        client=client,
-        model=model,
-        system_prompt=HOOK_STRATEGIST_SYSTEM_PROMPT,
-        user_prompt=user_prompt,
-        temperature=0.75,
-        json_mode=True,
-    )
-    try:
-        payload = parse_json_object(raw)
-        hooks = payload.get("hooks", [])
-        normalized: list[dict[str, str]] = []
-        for idx, item in enumerate(hooks[:3]):
-            if isinstance(item, dict):
-                style = str(item.get("style") or ["Contrarian", "Story", "Actionable"][idx % 3])
-                hook = str(item.get("hook") or "").strip()
-                if hook:
-                    normalized.append({"style": style, "hook": hook})
-        if normalized:
-            return normalized
-    except Exception:
-        pass
-
-    return [{"style": "Draft Hook", "hook": line.strip("-• ") for line in raw.splitlines() if line.strip()][:3] or [
-        {"style": "Actionable", "hook": raw}
-    ]
-
-
-def run_copywriter(
-    client: Groq,
-    model: str,
-    notes: str,
-    audience: str,
-    tone: str,
-    length_label: str,
-    include_cta: bool,
-    chosen_hook: str,
-) -> str:
-    _, length_rule = LENGTH_PRESETS[length_label]
-    cta_instruction = (
-        "Include one specific, thoughtful question or takeaway CTA near the end before hashtags."
-        if include_cta
-        else "Do NOT include a call-to-action question or sign-off prompt."
-    )
-    user_prompt = (
-        f"Target Audience: {audience}\n"
-        f"Tone: {tone} — {TONE_PRESETS[tone]}\n"
-        f"Length Rule: {length_rule}\n"
-        f"CTA Rule: {cta_instruction}\n"
-        f"Opening Hook to Use:\n{chosen_hook}\n\n"
-        f"Source Notes:\n{notes}"
-    )
-    return call_groq_chat(
-        client=client,
-        model=model,
-        system_prompt=COPYWRITER_SYSTEM_PROMPT,
-        user_prompt=user_prompt,
-        temperature=0.65,
-        json_mode=False,
-    )
-
-
-def run_editor(client: Groq, model: str, draft: str, audience: str, tone: str, include_cta: bool) -> tuple[str, list[str]]:
-    user_prompt = (
-        f"Target Audience: {audience}\n"
-        f"Tone: {tone}\n"
-        f"Include CTA: {'Yes' if include_cta else 'No'}\n\n"
-        f"Draft Post:\n{draft}"
-    )
-    raw = call_groq_chat(
-        client=client,
-        model=model,
-        system_prompt=EDITOR_SYSTEM_PROMPT,
-        user_prompt=user_prompt,
-        temperature=0.35,
-        json_mode=True,
-    )
-    try:
-        payload = parse_json_object(raw)
-        final_post = str(payload.get("final_post") or draft).strip()
-        notes = [str(n).strip() for n in payload.get("critique_notes", []) if str(n).strip()]
-        return final_post or draft, notes or ["Polished formatting and tightened opening lines."]
-    except Exception:
-        return draft, ["Editor returned non-JSON output; kept cleaned draft fallback.", raw]
-
-
-def init_session_state() -> None:
-    if "history" not in st.session_state:
-        st.session_state.history = []
-    if "active_result" not in st.session_state:
-        st.session_state.active_result = None
-    if "models_cache" not in st.session_state:
-        st.session_state.models_cache = DEFAULT_MODELS.copy()
-
-
-def render_result(result: dict[str, Any]) -> None:
-    final_post: str = result["final_post"]
-    hooks: list[dict[str, str]] = result["hooks"]
-    critique_notes: list[str] = result["critique_notes"]
-    char_count = len(final_post)
-
-    st.caption(
-        f"Generated at {result['timestamp']} · Model: `{result['model']}` · "
-        f"Tone: {result['tone']} · Length: {result['length']}"
-    )
-
-    tab_post, tab_hooks, tab_notes = st.tabs(
-        ["Final Post", "3 Hook Alternatives", "Editor Notes"]
-    )
-
-    with tab_post:
-        metric_col, dl_col = st.columns([2, 1])
-        with metric_col:
-            remaining = LINKEDIN_CHAR_LIMIT - char_count
-            status_label = "Within limit" if remaining >= 0 else "Over limit"
-            st.metric(
-                "Character Count",
-                f"{char_count:,} / {LINKEDIN_CHAR_LIMIT:,}",
-                delta=f"{remaining:+,} ({status_label})",
-            )
-        with dl_col:
-            st.download_button(
-                label="Download .txt",
-                data=final_post,
-                file_name=f"linkedin_post_{result['id']}.txt",
-                mime="text/plain",
-                use_container_width=True,
-            )
-        st.code(final_post, language=None)
-
-    with tab_hooks:
-        if not hooks:
-            st.info("No hook alternatives recorded for this run.")
-        for idx, item in enumerate(hooks, start=1):
-            st.markdown(f"**{idx}. {item.get('style', 'Angle')}**")
-            st.write(item.get("hook", ""))
-            if idx < len(hooks):
-                st.divider()
-
-    with tab_notes:
-        if critique_notes:
-            for note in critique_notes:
-                st.markdown(f"- {note}")
+# ---------------------------------------------------------------------------
+# LinkedIn Native Unicode Formatting Engine
+# ---------------------------------------------------------------------------
+def _to_unicode_math(text: str, upper_base: int, lower_base: int, digit_base: int | None = None) -> str:
+    """Convert ASCII letters (and optionally digits) to Unicode Mathematical blocks."""
+    out: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if 65 <= code <= 90:  # A-Z
+            out.append(chr(upper_base + (code - 65)))
+        elif 97 <= code <= 122:  # a-z
+            out.append(chr(lower_base + (code - 97)))
+        elif digit_base is not None and 48 <= code <= 57:  # 0-9
+            out.append(chr(digit_base + (code - 48)))
         else:
-            st.info("No editor notes returned.")
+            out.append(ch)
+    return "".join(out)
+
+
+def to_bold_unicode(text: str) -> str:
+    return _to_unicode_math(text, upper_base=0x1D5D4, lower_base=0x1D5EE, digit_base=0x1D7EC)
+
+
+def to_italic_unicode(text: str) -> str:
+    return _to_unicode_math(text, upper_base=0x1D608, lower_base=0x1D622, digit_base=None)
+
+
+def to_bold_italic_unicode(text: str) -> str:
+    return _to_unicode_math(text, upper_base=0x1D63C, lower_base=0x1D656, digit_base=None)
+
+
+def format_for_linkedin(text: str) -> str:
+    """Convert Markdown/slash emphasis into LinkedIn-safe Unicode formatting."""
+    if not text:
+        return ""
+
+    # Protect URLs (http:// or https://) from //highlight// conversion
+    url_placeholders: dict[str, str] = {}
+
+    def _stash_url(match: re.Match[str]) -> str:
+        token = f"__URLTOKEN{len(url_placeholders)}__"
+        url_placeholders[token] = match.group(0)
+        return token
+
+    formatted = re.sub(r"https?://[^\s<>()]+", _stash_url, text)
+
+    # Remove fenced code blocks (keep inner text) and horizontal rules
+    formatted = re.sub(r"```[a-zA-Z0-9_-]*\n?", "", formatted)
+    formatted = re.sub(r"```", "", formatted)
+    formatted = re.sub(r"(?m)^[ \t]*([-*_]){3,}[ \t]*$\n?", "", formatted)
+
+    # Convert ATX headings (# Heading) to Unicode Bold
+    formatted = re.sub(
+        r"(?m)^[ \t]*#{1,6}[ \t]+(.+?)[ \t]*$",
+        lambda m: to_bold_unicode(m.group(1).strip()),
+        formatted,
+    )
+
+    # Bold + Italic (***text***)
+    formatted = re.sub(
+        r"\*\*\*([^\n*]+?)\*\*\*",
+        lambda m: to_bold_italic_unicode(m.group(1).strip()),
+        formatted,
+    )
+
+    # Bold (**text** or __text__)
+    formatted = re.sub(
+        r"\*\*([^\n*]+?)\*\*",
+        lambda m: to_bold_unicode(m.group(1).strip()),
+        formatted,
+    )
+    formatted = re.sub(
+        r"__([^\n_]+?)__",
+        lambda m: to_bold_unicode(m.group(1).strip()),
+        formatted,
+    )
+
+    # Highlighted slashes (//text//) -> Unicode Bold
+    formatted = re.sub(
+        r"(?<!:)//([^\n/]+?)//",
+        lambda m: to_bold_unicode(m.group(1).strip()),
+        formatted,
+    )
+
+    # Italic (*text* or _text_)
+    formatted = re.sub(
+        r"(?<!\*)\*([^\n*]+?)\*(?!\*)",
+        lambda m: to_italic_unicode(m.group(1).strip()),
+        formatted,
+    )
+    formatted = re.sub(
+        r"(?<!_)_([^\n_]+?)_(?!_)",
+        lambda m: to_italic_unicode(m.group(1).strip()),
+        formatted,
+    )
+
+    # Bullets (- item or * item) -> clean bullet symbol
+    formatted = re.sub(r"(?m)^[ \t]*[-*][ \t]+", "• ", formatted)
+
+    # Collapse excessive blank lines
+    formatted = re.sub(r"\n{3,}", "\n\n", formatted).strip()
+
+    # Restore URLs
+    for token, original_url in url_placeholders.items():
+        formatted = formatted.replace(token, original_url)
+
+    return formatted
+
+
+# ---------------------------------------------------------------------------
+# Post Chunking (LinkedIn 3,000-Character Limit)
+# ---------------------------------------------------------------------------
+def split_into_linkedin_chunks(text: str, max_chars: int = CHUNK_MAX_CHARS) -> list[str]:
+    """Split text into LinkedIn-safe chunks along paragraph or sentence boundaries."""
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    if len(cleaned) <= MAX_LINKEDIN_CHARS and len(cleaned) <= max_chars:
+        return [cleaned]
+
+    paragraphs = cleaned.split("\n\n")
+    chunks: list[str] = []
+    current = ""
+
+    def _flush() -> None:
+        nonlocal current
+        if current.strip():
+            chunks.append(current.strip())
+            current = ""
+
+    for para in paragraphs:
+        para = para.strip()
+        if not para:
+            continue
+
+        # If a single paragraph exceeds max_chars, split by sentences then hard-wrap
+        if len(para) > max_chars:
+            _flush()
+            sentences = re.split(r"(?<=[.!?])\s+", para)
+            sub_current = ""
+            for sent in sentences:
+                if len(sent) > max_chars:
+                    if sub_current:
+                        chunks.append(sub_current.strip())
+                        sub_current = ""
+                    for idx in range(0, len(sent), max_chars):
+                        chunks.append(sent[idx : idx + max_chars].strip())
+                elif len(sub_current) + len(sent) + 1 <= max_chars:
+                    sub_current = f"{sub_current} {sent}".strip()
+                else:
+                    chunks.append(sub_current.strip())
+                    sub_current = sent
+            if sub_current.strip():
+                current = sub_current.strip()
+            continue
+
+        candidate = para if not current else f"{current}\n\n{para}"
+        if len(candidate) <= max_chars:
+            current = candidate
+        else:
+            _flush()
+            current = para
+
+    _flush()
+
+    if len(chunks) <= 1:
+        return chunks
+
+    total = len(chunks)
+    numbered: list[str] = []
+    for i, chunk in enumerate(chunks, start=1):
+        prefix = f"({i}/{total})\n\n"
+        budget = MAX_LINKEDIN_CHARS - len(prefix)
+        trimmed = chunk[:budget].rstrip() if len(chunk) > budget else chunk
+        numbered.append(f"{prefix}{trimmed}")
+    return numbered
+
+
+# ---------------------------------------------------------------------------
+# LinkedIn OAuth 2.0 & REST API Helpers
+# ---------------------------------------------------------------------------
+def build_linkedin_auth_url(client_id: str, redirect_uri: str) -> str:
+    params = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "scope": LINKEDIN_SCOPES,
+    }
+    return f"{LINKEDIN_AUTH_URL}?{urllib.parse.urlencode(params)}"
+
+
+def exchange_code_for_token(code: str, cfg: dict[str, str]) -> tuple[bool, str, str]:
+    payload = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": cfg["LINKEDIN_REDIRECT_URI"],
+        "client_id": cfg["LINKEDIN_CLIENT_ID"],
+        "client_secret": cfg["LINKEDIN_CLIENT_SECRET"],
+    }
+    resp = requests.post(
+        LINKEDIN_TOKEN_URL,
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        timeout=30,
+    )
+    if resp.status_code != 200:
+        return False, "", f"Token exchange failed ({resp.status_code}): {resp.text}"
+
+    data = resp.json()
+    token = _clean_ascii_secret(data.get("access_token", ""))
+    if not token:
+        return False, "", f"Token response missing access_token: {resp.text}"
+    return True, token, ""
+
+
+def fetch_linkedin_profile(access_token: str) -> tuple[bool, str, str, str]:
+    headers = {"Authorization": f"Bearer {access_token}"}
+    resp = requests.get(LINKEDIN_USERINFO_URL, headers=headers, timeout=30)
+    if resp.status_code != 200:
+        return False, "", "", f"Userinfo request failed ({resp.status_code}): {resp.text}"
+
+    data = resp.json()
+    sub = str(data.get("sub", "")).strip()
+    if not sub:
+        return False, "", "", f"Userinfo missing 'sub': {resp.text}"
+
+    name = (
+        data.get("name")
+        or " ".join(
+            part for part in [data.get("given_name", ""), data.get("family_name", "")] if part
+        ).strip()
+        or "LinkedIn Member"
+    )
+    return True, f"urn:li:person:{sub}", str(name), ""
+
+
+def publish_linkedin_post(
+    access_token: str,
+    author_urn: str,
+    commentary: str,
+) -> tuple[bool, int, str]:
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Linkedin-Version": LINKEDIN_API_VERSION,
+        "X-Restli-Protocol-Version": "2.0.0",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "author": author_urn,
+        "commentary": commentary,
+        "visibility": "PUBLIC",
+        "distribution": {
+            "feedDistribution": "MAIN_FEED",
+            "targetEntities": [],
+            "thirdPartyDistributionChannels": [],
+        },
+        "lifecycleState": "PUBLISHED",
+        "isReshareDisabledByAuthor": False,
+    }
+    resp = requests.post(LINKEDIN_POSTS_URL, headers=headers, json=payload, timeout=30)
+    if resp.status_code in (200, 201):
+        post_urn = resp.headers.get("x-restli-id") or resp.headers.get("X-RestLi-Id") or "Published"
+        return True, resp.status_code, str(post_urn)
+    return False, resp.status_code, resp.text
+
+
+# ---------------------------------------------------------------------------
+# Groq Generation
+# ---------------------------------------------------------------------------
+def generate_post_with_groq(topic: str, api_key: str) -> str:
+    client = Groq(api_key=api_key)
+    completion = client.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": (
+                    f"Create a LinkedIn post about: {topic}\n"
+                    "Focus on actionable clarity, high retention, and inbound leads."
+                ),
+            },
+        ],
+        temperature=0.7,
+        max_tokens=1800,
+    )
+    raw_content = completion.choices[0].message.content or ""
+    return format_for_linkedin(raw_content)
+
+
+# ---------------------------------------------------------------------------
+# Session State & OAuth Callback Handling
+# ---------------------------------------------------------------------------
+def init_session_state() -> None:
+    st.session_state.setdefault("li_token", "")
+    st.session_state.setdefault("li_author_urn", "")
+    st.session_state.setdefault("li_name", "")
+    st.session_state.setdefault("post_draft", "")
+    st.session_state.setdefault("publish_results", [])
+
+
+def handle_oauth_callback(cfg: dict[str, str]) -> None:
+    query_params = st.query_params
+    if "error" in query_params:
+        err_desc = query_params.get("error_description", query_params.get("error", "OAuth error"))
+        st.error(f"LinkedIn OAuth error: {err_desc}")
+        st.query_params.clear()
+        return
+
+    code = query_params.get("code")
+    if not code:
+        return
+
+    if not cfg["LINKEDIN_CLIENT_ID"] or not cfg["LINKEDIN_CLIENT_SECRET"] or not cfg["LINKEDIN_REDIRECT_URI"]:
+        st.error("Missing LinkedIn OAuth secrets in st.secrets / environment.")
+        return
+
+    with st.spinner("Completing LinkedIn connection..."):
+        ok_tok, token, tok_err = exchange_code_for_token(str(code), cfg)
+        if not ok_tok:
+            st.error(tok_err)
+            st.query_params.clear()
+            return
+
+        ok_prof, author_urn, display_name, prof_err = fetch_linkedin_profile(token)
+        if not ok_prof:
+            st.error(prof_err)
+            st.query_params.clear()
+            return
+
+    st.session_state["li_token"] = token
+    st.session_state["li_author_urn"] = author_urn
+    st.session_state["li_name"] = display_name
+    st.query_params.clear()
+    st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# UI Rendering
+# ---------------------------------------------------------------------------
+def render_connection_bar(cfg: dict[str, str]) -> None:
+    is_connected = bool(st.session_state["li_token"] and st.session_state["li_author_urn"])
+
+    if not is_connected:
+        missing = [
+            k
+            for k in ("LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "LINKEDIN_REDIRECT_URI")
+            if not cfg[k]
+        ]
+        if missing:
+            st.warning(f"Developer config missing: {', '.join(missing)}. Add them to Secrets.")
+            return
+
+        auth_url = build_linkedin_auth_url(cfg["LINKEDIN_CLIENT_ID"], cfg["LINKEDIN_REDIRECT_URI"])
+        st.link_button(
+            "Connect LinkedIn (Sign in with Google)",
+            url=auth_url,
+            use_container_width=True,
+            type="primary",
+        )
+        st.caption(
+            "Tip: On LinkedIn's login screen, you can choose **Sign in with Google** to authorize."
+        )
+    else:
+        col_status, col_disconnect = st.columns([4, 1], vertical_alignment="center")
+        with col_status:
+            st.success(f"Connected to LinkedIn as **{st.session_state['li_name']}**")
+        with col_disconnect:
+            if st.button("Disconnect", use_container_width=True):
+                st.session_state["li_token"] = ""
+                st.session_state["li_author_urn"] = ""
+                st.session_state["li_name"] = ""
+                st.session_state["publish_results"] = []
+                st.rerun()
 
 
 def main() -> None:
-    st.set_page_config(
-        page_title="LinkedIn Post Agent",
-        page_icon="💼",
-        layout="wide",
-    )
+    st.set_page_config(page_title=APP_TITLE, page_icon="💼", layout="centered")
     init_session_state()
 
-    st.title("LinkedIn Post Agent")
-    st.write(
-        "Turn raw notes into a polished LinkedIn post using a 3-step Groq agent pipeline: "
-        "**Hook Strategist → Copywriter → Editor**."
+    cfg = load_config()
+    handle_oauth_callback(cfg)
+
+    st.title(APP_TITLE)
+    render_connection_bar(cfg)
+
+    st.divider()
+
+    # Topic Input & Generation
+    topic = st.text_input(
+        "Enter your topic",
+        placeholder="e.g., How B2B agencies turn technical case studies into inbound calls",
     )
 
-    with st.sidebar:
-        st.header("Groq Configuration")
-        api_key_override = st.text_input(
-            "Groq API Key (optional override)",
-            type="password",
-            help="Leave blank to use GROQ_API_KEY from environment variables or Streamlit Secrets.",
-        )
-        api_key = resolve_api_key(api_key_override)
-
-        refresh_models = st.button("Refresh Model List", use_container_width=True)
-        if refresh_models:
-            if not api_key:
-                st.warning("Enter a GROQ_API_KEY first to fetch live models.")
-            else:
+    if st.button("Generate LinkedIn Post", type="primary", use_container_width=True):
+        if not topic.strip():
+            st.warning("Please enter a topic first.")
+        elif not cfg["GROQ_API_KEY"]:
+            st.error("GROQ_API_KEY is not configured in st.secrets or environment.")
+        else:
+            with st.spinner("Drafting and formatting for LinkedIn..."):
                 try:
-                    client = Groq(api_key=api_key)
-                    st.session_state.models_cache = fetch_available_models(client)
-                    st.success("Model list updated.")
+                    draft = generate_post_with_groq(topic.strip(), cfg["GROQ_API_KEY"])
+                    st.session_state["post_draft"] = draft
+                    st.session_state["publish_results"] = []
                 except Exception as exc:
-                    st.warning(format_groq_error(exc))
+                    st.error(f"Generation failed: {exc}")
 
-        selected_model = st.selectbox(
-            "Free-Tier Model",
-            options=st.session_state.models_cache,
-            index=0,
+    # Editable Draft + Live Character Counter + Publishing
+    if st.session_state["post_draft"] or st.session_state.get("show_editor"):
+        draft_value = st.text_area(
+            "Editable LinkedIn Draft",
+            value=st.session_state["post_draft"],
+            height=340,
+            key="draft_editor",
         )
-        custom_model = st.text_input(
-            "Custom Model ID Override",
-            placeholder="e.g. llama-3.3-70b-versatile",
-            help="Optional. Overrides the dropdown if Groq rotates model IDs.",
-        ).strip()
-        active_model = custom_model or selected_model
+        st.session_state["post_draft"] = draft_value
 
-        st.divider()
-        st.subheader("Session History")
-        if not st.session_state.history:
-            st.caption("No posts generated yet.")
-        else:
-            for entry in reversed(st.session_state.history):
-                label = f"{entry['timestamp']} — {entry['topic_preview']}"
-                if st.button(label, key=f"hist_{entry['id']}", use_container_width=True):
-                    st.session_state.active_result = entry
-
-    with st.form("post_agent_form"):
-        notes = st.text_area(
-            "Topic / Raw Notes",
-            height=180,
-            placeholder="Paste bullet points, lessons learned, architecture notes, or a rough idea...",
+        char_count = len(draft_value)
+        chunks_preview = split_into_linkedin_chunks(draft_value)
+        chunk_count = max(1, len(chunks_preview))
+        st.caption(
+            f"Characters: **{char_count:,}** · "
+            f"Will publish as: **{'1 single post' if chunk_count == 1 else f'{chunk_count} sequential posts'}** "
+            f"(LinkedIn limit: {MAX_LINKEDIN_CHARS:,}/post)"
         )
-        col1, col2 = st.columns(2)
-        with col1:
-            audience = st.text_input(
-                "Target Audience",
-                value="Software engineers and technical founders",
-            )
-            tone = st.selectbox("Tone", options=list(TONE_PRESETS.keys()))
-        with col2:
-            length_label = st.radio(
-                "Post Length",
-                options=list(LENGTH_PRESETS.keys()),
-                horizontal=True,
-            )
-            include_cta = st.checkbox("Include Call-to-Action (CTA)", value=True)
 
-        submitted = st.form_submit_button("Generate LinkedIn Post", type="primary")
+        is_connected = bool(st.session_state["li_token"] and st.session_state["li_author_urn"])
+        publish_disabled = (not is_connected) or (not draft_value.strip())
 
-    if submitted:
-        if not notes.strip():
-            st.error("Please enter a topic or raw notes before generating.")
-        elif not api_key:
-            st.error(
-                "Missing GROQ_API_KEY. Set it in your environment, `.streamlit/secrets.toml`, "
-                "or in the sidebar override field."
-            )
-        else:
-            client = Groq(api_key=api_key)
-            try:
-                with st.status("Running 3-step LinkedIn Post Agent...", expanded=True) as status:
-                    st.write("Step 1/3: Generating 3 hook options...")
-                    hooks = run_hook_strategist(
-                        client=client,
-                        model=active_model,
-                        notes=notes.strip(),
-                        audience=audience.strip() or "Professionals",
-                        tone=tone,
+        if st.button(
+            "Publish to LinkedIn",
+            type="primary",
+            use_container_width=True,
+            disabled=publish_disabled,
+        ):
+            formatted_final = format_for_linkedin(draft_value)
+            st.session_state["post_draft"] = formatted_final
+            chunks = split_into_linkedin_chunks(formatted_final)
+
+            results: list[dict[str, Any]] = []
+            all_ok = True
+
+            with st.spinner(f"Publishing {len(chunks)} post(s) to LinkedIn..."):
+                for idx, chunk in enumerate(chunks, start=1):
+                    ok, status_code, detail = publish_linkedin_post(
+                        access_token=st.session_state["li_token"],
+                        author_urn=st.session_state["li_author_urn"],
+                        commentary=chunk,
                     )
-                    chosen_hook = hooks[0]["hook"] if hooks else notes.strip()[:160]
-
-                    st.write("Step 2/3: Drafting LinkedIn post...")
-                    draft_post = run_copywriter(
-                        client=client,
-                        model=active_model,
-                        notes=notes.strip(),
-                        audience=audience.strip() or "Professionals",
-                        tone=tone,
-                        length_label=length_label,
-                        include_cta=include_cta,
-                        chosen_hook=chosen_hook,
+                    results.append(
+                        {
+                            "part": idx,
+                            "total": len(chunks),
+                            "ok": ok,
+                            "status": status_code,
+                            "detail": detail,
+                        }
                     )
+                    if not ok:
+                        all_ok = False
+                        break
 
-                    st.write("Step 3/3: Editing and refining post...")
-                    final_post, critique_notes = run_editor(
-                        client=client,
-                        model=active_model,
-                        draft=draft_post,
-                        audience=audience.strip() or "Professionals",
-                        tone=tone,
-                        include_cta=include_cta,
+            st.session_state["publish_results"] = results
+            if all_ok:
+                st.success(
+                    f"Published successfully ({len(results)} post{'s' if len(results) > 1 else ''})."
+                )
+            else:
+                failed = results[-1]
+                st.error(
+                    f"Publish failed on part {failed['part']}/{failed['total']} "
+                    f"(HTTP {failed['status']}):\n\n{failed['detail']}"
+                )
+
+        if not is_connected:
+            st.info("Connect LinkedIn above to enable one-click publishing.")
+
+        if st.session_state["publish_results"]:
+            with st.expander("Publishing Log", expanded=False):
+                for entry in st.session_state["publish_results"]:
+                    encoded_urn = quote(entry["detail"], safe="")
+                    st.write(
+                        f"- Part {entry['part']}/{entry['total']}: "
+                        f"{'OK' if entry['ok'] else 'ERROR'} (HTTP {entry['status']}) — "
+                        f"`{entry['detail']}`"
                     )
-                    status.update(label="Post ready.", state="complete", expanded=False)
-
-                timestamp = datetime.now().strftime("%H:%M:%S")
-                result = {
-                    "id": f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{len(st.session_state.history) + 1}",
-                    "timestamp": timestamp,
-                    "topic_preview": notes.strip().splitlines()[0][:36],
-                    "model": active_model,
-                    "tone": tone,
-                    "length": length_label,
-                    "hooks": hooks,
-                    "draft_post": draft_post,
-                    "final_post": final_post,
-                    "critique_notes": critique_notes,
-                }
-                st.session_state.history.append(result)
-                st.session_state.active_result = result
-            except Exception as exc:
-                st.error(format_groq_error(exc))
-
-    if st.session_state.active_result is not None:
-        st.divider()
-        render_result(st.session_state.active_result)
+                    if entry["ok"] and entry["detail"].startswith("urn:li:"):
+                        st.caption(f"URN (URL-encoded): `{encoded_urn}`")
 
 
 if __name__ == "__main__":
