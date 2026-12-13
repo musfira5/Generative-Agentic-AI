@@ -1,3 +1,4 @@
-streamlit>=1.40.0
-groq>=0.13.0
-requests>=2.32.0
+streamlit
+groq
+pypdf
+pandas
