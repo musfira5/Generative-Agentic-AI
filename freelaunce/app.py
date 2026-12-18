@@ -100,6 +100,28 @@ PROPOSAL_CHECKS = [
     ("length", "Short enough to read (under about 250 words) with a clear next step"),
 ]
 
+LINKEDIN_CHECKS = [
+    ("headline_value", "Headline goes beyond a job title: who you help and how"),
+    ("headline_keywords", "Headline has keywords clients and recruiters search for"),
+    ("about_hook", "The first two lines of About give a reason to click 'see more'"),
+    ("about_story", "About explains what you do and who it is for"),
+    ("about_proof", "About includes real proof: a project, course, sample or number"),
+    ("about_services", "About lists what a client can hire you for"),
+    ("about_cta", "About ends with a clear way to contact you or a next step"),
+    ("skills_focus", "Top skills are relevant and focused on the service you sell"),
+    ("tone", "Written in a human first-person voice, free of empty buzzwords"),
+    ("clarity", "Easy to scan, correct, and free of errors"),
+]
+
+SAMPLE_LINKEDIN = {
+    "l_url": "https://www.linkedin.com/in/your-name",
+    "l_service": "Logo and social media design for small businesses",
+    "l_headline": "Student at Government College University",
+    "l_about": "I am a hardworking student who is passionate about design. I am looking for opportunities to grow "
+               "and learn. I know Photoshop and Canva.",
+    "l_skills": "Photoshop, Canva, Teamwork, Communication",
+}
+
 SAMPLE_PROFILE = {
     "p_service": "Logo and social media design",
     "p_headline": "Student looking for work",
@@ -143,7 +165,7 @@ def new_chat():
 
 if "model" not in st.session_state:
     st.session_state.model = MODELS[0]
-for _key, _factory in (("profile_result", lambda: None), ("proposal_result", lambda: None),
+for _key, _factory in (("profile_result", lambda: None), ("proposal_result", lambda: None), ("linkedin_result", lambda: None),
                        ("chat", new_chat), ("impact", dict)):
     if _key not in st.session_state:
         st.session_state[_key] = _factory()
@@ -322,6 +344,36 @@ def proposal_score_prompt():
     return (
         "You are a strict freelancing proposal scorer. Score the proposal ONLY against this checklist, "
         "using the job post for context:\n" + checklist_text(PROPOSAL_CHECKS) + "\n\n"
+        "Pass only when the item is clearly met. Text in [square brackets] is a placeholder the user will "
+        "fill in with real details, so count the slot as satisfied.\n"
+        'Return ONLY valid JSON: {"checks":[{"id":"...","pass":true,"note":"..."}]}'
+    )
+
+
+def linkedin_improve_prompt():
+    return (
+        "You are FreelanceCoach, a strict but kind coach helping a beginner freelancer turn their LinkedIn "
+        "profile into a place where clients find and trust them.\n"
+        "Score the profile ONLY against this fixed checklist:\n" + checklist_text(LINKEDIN_CHECKS) + "\n\n"
+        "Rules:\n"
+        "- For every checklist id return pass (true or false) and a one-sentence note addressed to the user.\n"
+        "- Be strict: pass only when the item is clearly met.\n"
+        "- " + NO_INVENTING + "\n"
+        "- Rewrite: headline at most 200 characters; About 120 to 200 words in first person, with a strong "
+        "first two lines, a short list of services, and a call to action; skills 5 to 8 specific items.\n"
+        "- weak_points: the 3 biggest problems, in plain words.\n"
+        "- tips: 2 short LinkedIn-specific tips (for example a Featured section or a profile photo) "
+        "the user can act on today.\n\n"
+        "Return ONLY valid JSON in this shape:\n"
+        '{"checks":[{"id":"...","pass":true,"note":"..."}],"weak_points":["..."],'
+        '"rewrite":{"headline":"...","about":"...","skills":["..."]},"tips":["..."]}'
+    )
+
+
+def linkedin_score_prompt():
+    return (
+        "You are a strict LinkedIn profile scorer. Score the profile ONLY against this checklist:\n"
+        + checklist_text(LINKEDIN_CHECKS) + "\n\n"
         "Pass only when the item is clearly met. Text in [square brackets] is a placeholder the user will "
         "fill in with real details, so count the slot as satisfied.\n"
         'Return ONLY valid JSON: {"checks":[{"id":"...","pass":true,"note":"..."}]}'
@@ -625,6 +677,112 @@ def tab_chat():
 
 
 # ----------------------------------------------------------------------------
+# Tab: LinkedIn
+# ----------------------------------------------------------------------------
+LINKEDIN_URL_RE = re.compile(r"^https?://([a-z]{2,3}\.)?linkedin\.com/in/[A-Za-z0-9\-_%]+/?$", re.I)
+
+
+def normalize_linkedin_url(raw):
+    url = (raw or "").strip().split("?")[0]
+    if not url:
+        return ""
+    if not url.lower().startswith("http"):
+        url = "https://" + url
+    return url if LINKEDIN_URL_RE.match(url) else None  # None means invalid
+
+
+def tab_linkedin():
+    st.subheader("LinkedIn Profile")
+    st.write("Connect your LinkedIn profile, copy your headline and About section into the boxes below, and get "
+             "a score and a rewrite you can paste straight back into LinkedIn.")
+    st.caption("LinkedIn does not allow apps to read profiles automatically, so you copy the text yourself. "
+               "That also means the coach only sees what you choose to share.")
+    st.button("Load a sample LinkedIn profile", key="sample_l", on_click=load_sample, args=(SAMPLE_LINKEDIN,))
+
+    url_raw = st.text_input("Your LinkedIn profile link", key="l_url",
+                            placeholder="https://www.linkedin.com/in/your-name")
+    url = normalize_linkedin_url(url_raw)
+    if url is None:
+        st.warning("That does not look like a LinkedIn profile link. It should look like "
+                   "linkedin.com/in/your-name")
+    elif url:
+        b1, b2 = st.columns(2)
+        b1.link_button("Open my LinkedIn profile", url, use_container_width=True)
+        b2.link_button("Open LinkedIn feed (to post)", "https://www.linkedin.com/feed/", use_container_width=True)
+        st.caption("To update your profile, open it and use the pencil icon next to each section.")
+
+    with st.form("linkedin_form"):
+        service = st.text_input("Service you want clients to hire you for", key="l_service",
+                                placeholder="e.g. logo design for small businesses")
+        headline = st.text_input("Current LinkedIn headline", key="l_headline")
+        about = st.text_area("Current About section", key="l_about", height=150)
+        skills = st.text_input("Your top skills (comma separated)", key="l_skills")
+        go = st.form_submit_button("Score and improve my LinkedIn", type="primary")
+
+    if go:
+        if url is None:
+            st.warning("Fix the LinkedIn link first, or leave it empty.")
+        elif len(headline.strip()) + len(about.strip()) < 15:
+            st.warning("Paste your headline and About section first, so the coach has something to score.")
+        else:
+            try:
+                with st.spinner("Scoring your LinkedIn profile against the checklist..."):
+                    user = "Service: %s\nHeadline: %s\nAbout: %s\nTop skills: %s" % (
+                        clip(service) or "not stated", clip(headline), clip(about), clip(skills))
+                    data = llm_json(linkedin_improve_prompt(), user)
+                    before = normalize_checks(data.get("checks"), LINKEDIN_CHECKS)
+                    rw = data.get("rewrite") or {}
+                    new_skills = rw.get("skills", [])
+                    if isinstance(new_skills, str):
+                        new_skills = [x.strip() for x in new_skills.split(",") if x.strip()]
+                    rewrite = {
+                        "headline": str(rw.get("headline", "")).strip(),
+                        "about": str(rw.get("about", "")).strip(),
+                        "skills": [str(x).strip() for x in new_skills],
+                    }
+                with st.spinner("Re-scoring the improved version..."):
+                    user2 = "Headline: %s\nAbout: %s\nTop skills: %s" % (
+                        rewrite["headline"], rewrite["about"], ", ".join(rewrite["skills"]))
+                    after_data = llm_json(linkedin_score_prompt(), user2, max_tokens=2500)
+                    after = normalize_checks(after_data.get("checks"), LINKEDIN_CHECKS)
+                st.session_state.linkedin_result = {
+                    "before": before, "after": after, "rewrite": rewrite, "url": url or "",
+                    "weak": [str(w) for w in data.get("weak_points", [])][:3],
+                    "tips": [str(t) for t in data.get("tips", [])][:3],
+                }
+                log_impact(linkedin_before=score_of(before), linkedin_after=score_of(after))
+            except CoachError as exc:
+                st.error(str(exc))
+
+    res = st.session_state.linkedin_result
+    if res:
+        render_scorecard(res["before"], res["after"], "After (once you fill the [brackets])")
+        if res["weak"]:
+            st.markdown("**Biggest weak points**")
+            for w in res["weak"]:
+                st.markdown("- " + w)
+        st.markdown("**Rewritten LinkedIn profile**")
+        render_box("Headline", res["rewrite"]["headline"])
+        render_box("About", res["rewrite"]["about"])
+        render_box("Top skills", ", ".join(res["rewrite"]["skills"]))
+        st.caption("Replace anything in [square brackets] with real details. Do not claim experience you do not have.")
+        if res["url"]:
+            st.link_button("Open my profile to paste these in", res["url"])
+        if res["tips"]:
+            st.markdown("**Do this today**")
+            for t in res["tips"]:
+                st.markdown("- " + t)
+        with st.expander("See the checklist: before"):
+            render_checks(res["before"])
+        with st.expander("See the checklist: after"):
+            render_checks(res["after"])
+        with st.expander("Copy-ready text"):
+            st.code("%s\n\n%s\n\nTop skills: %s" % (
+                res["rewrite"]["headline"], res["rewrite"]["about"], ", ".join(res["rewrite"]["skills"])),
+                language=None)
+
+
+# ----------------------------------------------------------------------------
 # Tab 4: Impact log (for the hackathon impact assessment)
 # ----------------------------------------------------------------------------
 def tab_impact():
@@ -634,7 +792,11 @@ def tab_impact():
                "8 of 10 testers would use it again. These are targets, not results.")
     imp = st.session_state.impact
 
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4 = st.columns(4)
+    if "linkedin_before" in imp:
+        c4.metric("LinkedIn score", "%d/10" % imp["linkedin_after"], "%+d" % (imp["linkedin_after"] - imp["linkedin_before"]))
+    else:
+        c4.metric("LinkedIn score", "-")
     if "profile_before" in imp:
         c1.metric("Profile score", "%d/10" % imp["profile_after"], "%+d" % (imp["profile_after"] - imp["profile_before"]))
     else:
@@ -661,11 +823,12 @@ def tab_impact():
         st.metric("Proposal time saved", "%.0f%%" % saved)
 
     header = ["timestamp", "tester", "profile_before", "profile_after", "proposal_before", "proposal_after",
-              "confidence_before", "confidence_after", "minutes_without", "minutes_with", "would_reuse",
+              "confidence_before", "confidence_after", "linkedin_before", "linkedin_after", "minutes_without", "minutes_with", "would_reuse",
               "human_profile_score"]
     row = [datetime.now().strftime("%Y-%m-%d %H:%M"), tester, imp.get("profile_before", ""),
            imp.get("profile_after", ""), imp.get("proposal_before", ""), imp.get("proposal_after", ""),
-           imp.get("conf_before", ""), imp.get("conf_after", ""), minutes_without or "", minutes_with or "",
+           imp.get("conf_before", ""), imp.get("conf_after", ""), imp.get("linkedin_before", ""),
+           imp.get("linkedin_after", ""), minutes_without or "", minutes_with or "",
            "yes" if reuse else "no", reviewer]
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -703,12 +866,14 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tabs = st.tabs(["Profile Improver", "Proposal Coach", "Practice Client", "Impact log"])
+tabs = st.tabs(["Profile Improver", "LinkedIn", "Proposal Coach", "Practice Client", "Impact log"])
 with tabs[0]:
     tab_profile()
 with tabs[1]:
-    tab_proposal()
+    tab_linkedin()
 with tabs[2]:
-    tab_chat()
+    tab_proposal()
 with tabs[3]:
+    tab_chat()
+with tabs[4]:
     tab_impact()
