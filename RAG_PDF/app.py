@@ -28,7 +28,18 @@ st.set_page_config(
 # 2. CUSTOM CSS - PROFESSIONAL UI
 # ============================================================
 
+
+
 st.markdown("""
+<div class="hero">
+    <h1>Understand Your PDFs. Ask Anything.</h1>
+    <p>
+        Upload your document, explore its knowledge,
+        and get intelligent AI-powered answers.
+    </p>
+</div>
+""", unsafe_allow_html=True)
+
 <style>
 
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
@@ -155,7 +166,7 @@ div[data-testid="stChatMessage"] {
 }
 
 </style>
-""", unsafe_allow_html=True)
+
 
 
 # ============================================================
