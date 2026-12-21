@@ -30,62 +30,143 @@ st.set_page_config(
 # CSS only - no HTML elements in the application interface
 # =========================================================
 
+
+# =========================================================
+# 2. CUSTOM CSS - CLEAN LIGHT THEME
+# =========================================================
+
 st.markdown("""
 <style>
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
+/* Main application */
 .stApp {
-    background: linear-gradient(135deg, #10172a, #171b35, #241b43);
-    color: white;
-}
-
-html, body, [class*="css"] {
+    background-color: #f5f6fc;
+    color: #1e293b;
     font-family: 'Inter', sans-serif;
 }
 
+/* Main content */
+.block-container {
+    padding-top: 2rem;
+    padding-bottom: 2rem;
+    max-width: 1200px;
+}
+
+/* Sidebar */
 [data-testid="stSidebar"] {
-    background-color: #111827;
+    background-color: #ffffff;
+    border-right: 1px solid #e2e8f0;
 }
 
+[data-testid="stSidebar"] * {
+    color: #1e293b;
+}
+
+/* Headings */
 h1, h2, h3 {
-    color: #ffffff;
+    color: #172554 !important;
+    font-weight: 700 !important;
 }
 
-p, label {
-    color: #e0e7ff;
+/* Paragraphs and descriptions */
+p, label, .stMarkdown {
+    color: #334155;
 }
 
+/* Main title */
+h1 {
+    font-size: 36px !important;
+}
+
+/* Metrics */
 div[data-testid="stMetric"] {
-    background: #202943;
-    border: 1px solid #39496c;
-    padding: 15px;
-    border-radius: 12px;
+    background-color: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: 0 3px 12px rgba(30, 41, 59, 0.05);
 }
 
+div[data-testid="stMetricLabel"] {
+    color: #64748b !important;
+}
+
+div[data-testid="stMetricValue"] {
+    color: #4f46e5 !important;
+    font-weight: 800;
+}
+
+/* Buttons */
 .stButton > button {
-    background: linear-gradient(90deg, #6366f1, #9333ea);
-    color: white;
+    background: linear-gradient(90deg, #4f46e5, #7c3aed);
+    color: #ffffff !important;
     border: none;
     border-radius: 10px;
+    padding: 10px 18px;
     font-weight: 600;
+    transition: 0.3s;
 }
 
 .stButton > button:hover {
-    background: linear-gradient(90deg, #4f46e5, #7e22ce);
-    color: white;
+    background: linear-gradient(90deg, #4338ca, #6d28d9);
+    color: #ffffff !important;
     border: none;
+    transform: translateY(-2px);
 }
 
+/* Input fields */
+.stTextInput input,
+.stTextArea textarea {
+    background-color: #ffffff !important;
+    color: #1e293b !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 9px !important;
+}
+
+/* File uploader */
+[data-testid="stFileUploader"] {
+    background-color: #ffffff;
+    border: 2px dashed #a5b4fc;
+    border-radius: 14px;
+    padding: 15px;
+}
+
+/* Chat messages */
 [data-testid="stChatMessage"] {
-    background-color: #202943;
+    background-color: #ffffff;
+    border: 1px solid #e2e8f0;
     border-radius: 12px;
-    padding: 12px;
+    padding: 15px;
 }
 
+/* Chat input */
+[data-testid="stChatInput"] {
+    background-color: #ffffff;
+}
+
+/* Expanders */
+[data-testid="stExpander"] {
+    background-color: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+}
+
+/* Alerts */
+[data-testid="stAlert"] {
+    border-radius: 10px;
+}
+
+/* Dividers */
+hr {
+    border-color: #e2e8f0;
+}
+
+/* Footer */
 .footer {
     text-align: center;
-    color: #9ca3af;
+    color: #64748b;
     padding: 25px;
     font-size: 13px;
 }
