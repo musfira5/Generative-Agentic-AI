@@ -725,17 +725,21 @@ if st.session_state.messages:
 # 16. FOOTER
 # ============================================================
 
+
 st.markdown("---")
 
 st.markdown("""
-<div style="text-align:center;color:#8991a5;padding:15px;">
-
-    <b>DocuMind AI</b> | Built with Streamlit, Groq,
-    Sentence Transformers and FAISS
-
+<div style="
+    text-align:center;
+    color:#8991a5;
+    padding:15px;
+    font-size:14px;
+">
+    <b>DocuMind AI</b>
+    <br>
+    Built with Streamlit, Groq, Sentence Transformers and FAISS.
     <br><br>
-
     Intelligent document understanding powered by RAG.
-
 </div>
 """, unsafe_allow_html=True)
+
