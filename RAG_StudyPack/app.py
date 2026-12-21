@@ -7,15 +7,86 @@ from docx import Document
 st.set_page_config(page_title="AI Study Pack Generator", page_icon="📚", layout="wide")
 
 st.markdown("""
+
 <style>
-.stApp {background: linear-gradient(135deg,#10152f,#211443);}
-[data-testid="stSidebar"] {background:#17152e;}
-.hero {padding:22px;text-align:center;border:1px solid #6d5aa8;border-radius:16px;background:#26194b;}
-.hero h1 {color:#c4b5fd;}
-.hero p {color:#ddd6fe;}
-.stButton>button {border-radius:10px;font-weight:600;}
-.step {padding:12px;text-align:center;border-radius:10px;background:#30205a;border:1px solid #8065bd;}
+/* Main application background */
+.stApp {
+    background: linear-gradient(
+        135deg,
+        #10152f 0%,
+        #211443 100%
+    );
+    color: #ffffff;
+}
+
+/* Main headings */
+h1, h2, h3, h4, p, label {
+    color: #ffffff !important;
+}
+
+/* Sidebar */
+[data-testid="stSidebar"] {
+    background-color: #17152e;
+}
+
+/* Text input and text area */
+.stTextInput input,
+.stTextArea textarea,
+.stNumberInput input {
+    background-color: #ffffff !important;
+    color: #17152e !important;
+    border: 1px solid #a78bfa !important;
+    border-radius: 8px !important;
+}
+
+/* Dropdown and select boxes */
+[data-baseweb="select"] > div {
+    background-color: #ffffff !important;
+    color: #17152e !important;
+}
+
+/* Buttons */
+.stButton > button {
+    background: linear-gradient(
+        90deg,
+        #7c3aed,
+        #4f46e5
+    );
+    color: white !important;
+    border: none;
+    border-radius: 10px;
+    font-weight: bold;
+    min-height: 45px;
+}
+
+/* Workflow cards */
+.step {
+    background-color: #30205a;
+    color: white !important;
+    padding: 15px;
+    border-radius: 12px;
+    text-align: center;
+    border: 1px solid #a78bfa;
+}
+
+/* Success messages */
+[data-testid="stAlert"] {
+    color: #ffffff;
+}
+
+/* Expander */
+[data-testid="stExpander"] {
+    background-color: #211943;
+    border: 1px solid #8065bd;
+    border-radius: 10px;
+}
+
+/* Progress bar */
+.stProgress > div > div > div {
+    background-color: #a78bfa;
+}
 </style>
+
 """, unsafe_allow_html=True)
 
 st.markdown('<div class="hero"><h1>📚 AI Study Pack Generator</h1><p>Turn topics and study material into an organized study pack.</p></div>', unsafe_allow_html=True)
