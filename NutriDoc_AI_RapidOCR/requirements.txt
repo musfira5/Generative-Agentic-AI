@@ -1,0 +1,8 @@
+streamlit
+groq
+PyMuPDF
+Pillow
+numpy
+faiss-cpu
+sentence-transformers
+rapidocr-onnxruntime
