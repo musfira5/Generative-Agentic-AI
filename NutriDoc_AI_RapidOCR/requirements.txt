@@ -1,8 +1,8 @@
-streamlit
-groq
-PyMuPDF
-Pillow
-numpy
-faiss-cpu
-sentence-transformers
-rapidocr-onnxruntime
+streamlit>=1.38.0
+groq>=0.11.0
+PyMuPDF>=1.24.0
+Pillow>=10.0.0
+numpy>=1.26.0,<2.0
+faiss-cpu>=1.8.0
+sentence-transformers>=3.0.0
+pytesseract>=0.3.10
