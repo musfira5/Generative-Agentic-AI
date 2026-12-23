@@ -1,8 +1,0 @@
-streamlit
-groq
-PyMuPDF
-pytesseract
-Pillow
-sentence-transformers
-faiss-cpu
-numpy
