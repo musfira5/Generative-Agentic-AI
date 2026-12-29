@@ -6,10 +6,10 @@ from crewai import Agent, Crew, LLM, Process, Task
 from tools import RepositoryInfoTool, LanguageAnalyzerTool, READMEReaderTool
 
 # Stable model IDs; availability can vary by account/region and Google's lifecycle.
-GEMINI_MODELS = [
+
+  GEMINI_MODELS = [
     "gemini/gemini-3.8-flash",
     "gemini/gemini-3.5-flash-lite",
-    "gemini/gemini-4-hydrogen",
 ]
 
 
