@@ -1,0 +1,5 @@
+streamlit>=1.40
+groq>=0.13
+pypdf>=5.0
+python-dotenv>=1.0
+pandas>=2.0
