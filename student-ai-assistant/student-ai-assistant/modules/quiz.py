@@ -1,9 +1,13 @@
-"""Quiz Generator: MCQs from a topic or notes, with scoring and explanations."""
+"""Quiz Generator: MCQs from a topic or notes, with scoring, explanations and download."""
+import datetime as dt
+
 import streamlit as st
 
 from modules.llm import LLMError, ask_json
 from prompts import QUIZ_SYSTEM
 from utils.pdf_reader import get_topic_or_notes
+
+LETTERS = "ABCD"
 
 
 def _validate(data):
@@ -25,6 +29,60 @@ def _validate(data):
             "explanation": str(item.get("explanation", "")).strip(),
         })
     return clean
+
+
+def _quiz_to_text(quiz, answers=None, with_key=True) -> str:
+    """Build a text version of the quiz.
+
+    answers=None  -> quiz sheet (optionally with answer key)
+    answers=dict  -> results report with score and the student's answers
+    """
+    title = "QUIZ RESULTS" if answers is not None else "QUIZ"
+    lines = [f"{title} - {dt.datetime.now():%Y-%m-%d %H:%M}", "=" * 50, ""]
+
+    if answers is not None:
+        score = sum(1 for i, q in enumerate(quiz) if answers.get(i) == q["answer_index"])
+        lines += [f"Score: {score} / {len(quiz)}", ""]
+
+    for i, q in enumerate(quiz):
+        lines.append(f"Q{i + 1}. {q['question']}")
+        for j, opt in enumerate(q["options"]):
+            lines.append(f"   {LETTERS[j]}) {opt}")
+        if with_key:
+            correct = q["answer_index"]
+            if answers is not None:
+                chosen = answers.get(i)
+                mine = f"{LETTERS[chosen]}) {q['options'][chosen]}" if chosen is not None else "No answer"
+                lines.append(f"   Your answer: {mine}")
+            lines.append(f"   Correct answer: {LETTERS[correct]}) {q['options'][correct]}")
+            if q["explanation"]:
+                lines.append(f"   Explanation: {q['explanation']}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _download_buttons():
+    """Download buttons (they must sit outside st.form)."""
+    ss = st.session_state
+    stamp = f"{dt.datetime.now():%Y%m%d_%H%M}"
+    if ss.quiz_submitted:
+        st.download_button(
+            "⬇️ Download my results",
+            _quiz_to_text(ss.quiz, ss.quiz_answers),
+            file_name=f"quiz_results_{stamp}.txt", mime="text/plain", key="dl_results",
+        )
+    else:
+        c1, c2 = st.columns(2)
+        c1.download_button(
+            "⬇️ Quiz only (no answers)",
+            _quiz_to_text(ss.quiz, with_key=False),
+            file_name=f"quiz_{stamp}.txt", mime="text/plain", key="dl_quiz",
+        )
+        c2.download_button(
+            "⬇️ Quiz with answer key",
+            _quiz_to_text(ss.quiz, with_key=True),
+            file_name=f"quiz_with_answers_{stamp}.txt", mime="text/plain", key="dl_key",
+        )
 
 
 def render(model: str):
@@ -56,7 +114,11 @@ def render(model: str):
 
     if ss.quiz:
         st.divider()
-        _show_results() if ss.quiz_submitted else _show_form()
+        _download_buttons()
+        if ss.quiz_submitted:
+            _show_results()
+        else:
+            _show_form()
 
 
 def _show_form():
