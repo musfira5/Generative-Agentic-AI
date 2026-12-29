@@ -42,7 +42,7 @@ def _crew(api_key: str, model: str, repository_url: str, question: str, activity
         tools=tools,
         verbose=False,
         allow_delegation=False,
-        max_iter=6,
+      max_iter=3,
     )
     task = Task(
         description=(
