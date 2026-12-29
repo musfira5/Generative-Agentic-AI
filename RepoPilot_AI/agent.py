@@ -20,9 +20,14 @@ def _is_retryable(exc: Exception) -> bool:
 
 
 def _make_llm(api_key: str, model: str):
-    # CrewAI's native Google GenAI integration reads GOOGLE_API_KEY.
     os.environ["GOOGLE_API_KEY"] = api_key
-    return LLM(model=model, temperature=0.2, max_tokens=2500, timeout=90)
+
+    return LLM(
+        model=model,
+        temperature=0.2,
+        max_tokens=1500,
+        timeout=30
+    )
 
 
 def _crew(api_key: str, model: str, repository_url: str, question: str, activity: list[str]):
