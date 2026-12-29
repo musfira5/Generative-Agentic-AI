@@ -11,7 +11,6 @@ from tools import RepositoryInfoTool, LanguageAnalyzerTool, READMEReaderTool
 
 # Gemini model IDs
 GEMINI_MODELS = [
-    "gemini/gemini-3.8-flash",
     "gemini/gemini-3.5-flash-lite",
 ]
 
