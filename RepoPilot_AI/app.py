@@ -146,25 +146,31 @@ repo = st.session_state.repo
 if repo:
     st.markdown(f"### [{repo['name']}]({repo['html_url']})")
     st.write(repo["description"])
-    metrics = st.columns(4)
-    values = [("⭐ Stars", repo["stars"]), ("⑂ Forks", repo["forks"]),
-              ("◉ Open issues", repo["open_issues"]), ("👤 Owner", repo["owner"])]
     
-for col, (label, value) in zip(metrics, values):
-    with col:
-        # Format numbers with commas, but keep text unchanged
-        if isinstance(value, (int, float)):
-            display_value = f"{value:,}"
-        else:
-            display_value = str(value)
+    # Repository metrics
+    metrics = st.columns(4)
 
-        st.markdown(
-            f'<div class="metric-card">'
-            f'<div class="metric-label">{label}</div>'
-            f'<div class="metric-value">{display_value}</div>'
-            f'</div>',
-            unsafe_allow_html=True
-        )
+    values = [
+        ("⭐ Stars", repo["stars"]),
+        ("⑂ Forks", repo["forks"]),
+        ("◉ Open issues", repo["open_issues"]),
+        ("👤 Owner", repo["owner"]),
+    ]
+
+    for col, (label, value) in zip(metrics, values):
+        with col:
+            if isinstance(value, (int, float)):
+                display_value = f"{value:,}"
+            else:
+                display_value = str(value)
+
+            st.markdown(
+                f'<div class="metric-card">'
+                f'<div class="metric-label">{label}</div>'
+                f'<div class="metric-value">{display_value}</div>'
+                f'</div>',
+                unsafe_allow_html=True
+            )
 
     tab_overview, tab_languages, tab_readme, tab_chat = st.tabs(
         ["Overview", "Languages", "README & Docs", "Ask RepoPilot"]
