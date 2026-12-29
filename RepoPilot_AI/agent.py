@@ -67,8 +67,8 @@ def ask_repository_agent(api_key: str, repository_url: str, question: str,
     """Retry transient Gemini errors with exponential backoff, then try fallback models."""
     candidates = models or GEMINI_MODELS
     last_error = None
-    for model in candidates:
-        for attempt in range(3):
+  for model in candidates[:2]:
+    for attempt in range(2):
             try:
                 result = _crew(api_key, model, repository_url, question, activity)
                 activity.append(f"Agent completed successfully using {model}")
