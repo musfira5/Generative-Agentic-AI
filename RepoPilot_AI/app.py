@@ -8,6 +8,7 @@ import plotly.express as px
 from agent import ask_repository_agent, GEMINI_MODELS
 from github_client import GitHubClient, parse_repo_url, GitHubAPIError
 from memory_store import MemoryStore
+from tools import RepositoryInfoTool, LanguageAnalyzerTool, READMEReaderTool
 
 st.set_page_config(page_title="RepoPilot AI", page_icon="🧭", layout="wide")
 
