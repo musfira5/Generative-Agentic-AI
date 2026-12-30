@@ -6,6 +6,7 @@ import streamlit as st
 from modules.llm import LLMError, ask_json
 from prompts import FLASHCARD_SYSTEM
 from utils.pdf_reader import get_topic_or_notes
+from utils.ui import flashcard
 
 
 def _validate(data):
@@ -62,13 +63,8 @@ def render(model: str):
         st.divider()
         card = ss.cards[ss.card_idx]
         st.caption(f"Card {ss.card_idx + 1} of {len(ss.cards)}")
-        with st.container(border=True):
-            if ss.card_flipped:
-                st.markdown("##### Answer")
-                st.markdown(f"### {card['back']}")
-            else:
-                st.markdown("##### Question")
-                st.markdown(f"### {card['front']}")
+        side = "back" if ss.card_flipped else "front"
+        flashcard(side, card[side])
 
         c1, c2, c3, c4 = st.columns(4)
         c1.button("⬅️ Previous", on_click=_go, args=(-1,))
